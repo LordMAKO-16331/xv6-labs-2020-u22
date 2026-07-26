@@ -293,6 +293,8 @@ fork(void)
 
   pid = np->pid;
 
+  np->tracemask = p->tracemask;
+
   np->state = RUNNABLE;
 
   release(&np->lock);
