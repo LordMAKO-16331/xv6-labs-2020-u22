@@ -1,0 +1,19 @@
+1. Explain the output of vmprint.
+
+xv6 on RISC-V uses a three-level page table. Each page table page contains 512 page table entries. In the vmprint output, each line represents one valid PTE. The number before the colon is the index of the PTE in the current page table page. The pte value is the raw page table entry, and pa is the physical address extracted from that PTE.
+
+The indentation shows the level of the page table. Lines beginning with ".." are entries in the top-level page table. Lines beginning with ".. .." are entries in the next-level page table. Lines beginning with ".. .. .." are leaf mappings or lower-level entries. If a PTE is valid but does not have R/W/X permission bits, it points to a lower-level page table. If it has R/W/X bits, it is a leaf PTE that maps a virtual page to a physical page.
+
+2. Explain why each process needs its own kernel page table.
+
+Originally, xv6 uses one global kernel page table for all processes. In this lab, each process has its own kernel page table so that the kernel page table can include mappings for that process's user memory. This allows the kernel to access the current process's user virtual addresses directly while using the process's kernel page table.
+
+Each process also has its own kernel stack. Therefore, the process's kernel stack must be mapped into that process's own kernel page table. When the scheduler switches to a process, it switches satp to that process's kernel page table. If the kernel stack were not mapped in that page table, the kernel would not be able to use the process's kernel stack after the switch.
+
+3. Explain how copyin and copyinstr are simplified.
+
+Before this lab, copyin and copyinstr translated user virtual addresses manually by walking the user page table with walkaddr. After this lab, the process's kernel page table also contains mappings for the process's user pages. Therefore, copyin and copyinstr can use copyin_new and copyinstr_new, which directly access user virtual addresses through the current process's kernel page table.
+
+When user memory grows, the new user mappings must be copied into the process's kernel page table. When user memory shrinks, the corresponding mappings must be removed from the process's kernel page table without freeing the underlying physical pages twice. fork, exec, and userinit also need to synchronize these mappings.
+
+The user mappings copied into the kernel page table should not keep the PTE_U flag. PTE_U is for user-mode access. The copied mappings are used by the kernel, so the PTE_U flag is cleared.
