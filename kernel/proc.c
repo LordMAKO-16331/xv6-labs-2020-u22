@@ -236,6 +236,10 @@ userinit(void)
   uvminit(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
 
+  // Map init process's user memory into its kernel page table.
+  if(uvm2k(p->pagetable, p->kpagetable, 0, p->sz) < 0)
+    panic("userinit: uvm2k");
+
   // prepare for the very first "return" from kernel to user.
   p->trapframe->epc = 0;      // user program counter
   p->trapframe->sp = PGSIZE;  // user stack pointer
@@ -253,17 +257,25 @@ userinit(void)
 int
 growproc(int n)
 {
-  uint sz;
+  uint oldsz, sz;
   struct proc *p = myproc();
 
+  oldsz = p->sz;
   sz = p->sz;
+
   if(n > 0){
     if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
       return -1;
     }
+    if(uvm2k(p->pagetable, p->kpagetable, oldsz, sz) < 0){
+      uvmdealloc(p->pagetable, sz, oldsz);
+      return -1;
+    }
   } else if(n < 0){
     sz = uvmdealloc(p->pagetable, sz, sz + n);
+    uvm2kunmap(p->kpagetable, oldsz, sz);
   }
+
   p->sz = sz;
   return 0;
 }
@@ -289,6 +301,12 @@ fork(void)
     return -1;
   }
   np->sz = p->sz;
+
+  if(uvm2k(np->pagetable, np->kpagetable, 0, np->sz) < 0){
+    freeproc(np);
+    release(&np->lock);
+    return -1;
+  }
 
   np->parent = p;
 

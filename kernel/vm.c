@@ -379,24 +379,9 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 int
 copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 {
-  uint64 n, va0, pa0;
-
-  while(len > 0){
-    va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
-      return -1;
-    n = PGSIZE - (srcva - va0);
-    if(n > len)
-      n = len;
-    memmove(dst, (void *)(pa0 + (srcva - va0)), n);
-
-    len -= n;
-    dst += n;
-    srcva = va0 + PGSIZE;
-  }
-  return 0;
+  return copyin_new(pagetable, dst, srcva, len);
 }
+
 
 // Copy a null-terminated string from user to kernel.
 // Copy bytes to dst from virtual address srcva in a given page table,
@@ -405,41 +390,9 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 int
 copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 {
-  uint64 n, va0, pa0;
-  int got_null = 0;
-
-  while(got_null == 0 && max > 0){
-    va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
-      return -1;
-    n = PGSIZE - (srcva - va0);
-    if(n > max)
-      n = max;
-
-    char *p = (char *) (pa0 + (srcva - va0));
-    while(n > 0){
-      if(*p == '\0'){
-        *dst = '\0';
-        got_null = 1;
-        break;
-      } else {
-        *dst = *p;
-      }
-      --n;
-      --max;
-      p++;
-      dst++;
-    }
-
-    srcva = va0 + PGSIZE;
-  }
-  if(got_null){
-    return 0;
-  } else {
-    return -1;
-  }
+  return copyinstr_new(pagetable, dst, srcva, max);
 }
+
 
 void
 vmprint_level(pagetable_t pagetable, int level)
@@ -531,4 +484,52 @@ void
 kvmfree(pagetable_t pagetable)
 {
   kvmfree_level(pagetable);
+}
+
+int
+uvm2k(pagetable_t upagetable, pagetable_t kpagetable, uint64 oldsz, uint64 newsz)
+{
+  pte_t *pte;
+  pte_t *kpte;
+  uint64 pa;
+  uint flags;
+
+  oldsz = PGROUNDUP(oldsz);
+
+  for(uint64 i = oldsz; i < newsz; i += PGSIZE){
+    if((pte = walk(upagetable, i, 0)) == 0)
+      panic("uvm2k: pte should exist");
+    if((*pte & PTE_V) == 0)
+      panic("uvm2k: page not present");
+
+    // If this virtual address is already mapped in the process kernel page table,
+    // do not map it again. Otherwise mappages() will panic with "remap".
+    kpte = walk(kpagetable, i, 0);
+    if(kpte && (*kpte & PTE_V))
+      continue;
+
+    pa = PTE2PA(*pte);
+    flags = PTE_FLAGS(*pte);
+    flags &= ~PTE_U;
+
+    if(mappages(kpagetable, i, PGSIZE, pa, flags) != 0)
+      return -1;
+  }
+
+  return 0;
+}
+
+void
+uvm2kunmap(pagetable_t kpagetable, uint64 oldsz, uint64 newsz)
+{
+  uint64 a;
+
+  if(newsz >= oldsz)
+    return;
+
+  a = PGROUNDUP(newsz);
+  oldsz = PGROUNDUP(oldsz);
+
+  if(oldsz > a)
+    uvmunmap(kpagetable, a, (oldsz - a) / PGSIZE, 0);
 }
