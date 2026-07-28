@@ -132,3 +132,22 @@ printfinit(void)
   initlock(&pr.lock, "pr");
   pr.locking = 1;
 }
+
+void
+backtrace(void)
+{
+  uint64 fp;
+  uint64 top;
+  uint64 ra;
+
+  printf("backtrace:\n");
+
+  fp = r_fp();
+  top = PGROUNDUP(fp);
+
+  while(fp < top){
+    ra = *(uint64 *)(fp - 8);
+    printf("%p\n", ra);
+    fp = *(uint64 *)(fp - 16);
+  }
+}
