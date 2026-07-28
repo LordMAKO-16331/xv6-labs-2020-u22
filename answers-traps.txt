@@ -1,0 +1,34 @@
+1. Which registers contain arguments to functions? For example, which register holds 13 in main's call to printf?
+
+Function arguments are passed in a0 through a7. In the call printf("%d %d\n", f(8)+1, 13), the value 13 is passed in register a2, because a0 holds the format string and a1 holds the first integer argument.
+
+2. Where is the call to function f in the assembly code for main? Where is the call to g?
+
+There is no actual call to f or g in the generated assembly. The compiler optimized them away because their results can be computed at compile time. Function g returns x + 3, and f returns g(x), so f(8) is known to be 11. Therefore f(8) + 1 becomes 12 directly.
+
+3. At what address is the function printf located?
+
+The exact address can be found in user/call.asm by searching for "<printf>". The address depends on the compiled binary. In the assembly output, the label "<printf>" marks the entry address of printf.
+
+4. What value is in the register ra just after the jalr to printf in main?
+
+The register ra contains the return address, which is the address of the instruction immediately after the call to printf in main. This allows printf to return to the correct place in main after it finishes.
+
+5. Run the following code.
+
+unsigned int i = 0x00646c72;
+printf("H%x Wo%s", 57616, &i);
+
+What is the output?
+
+The output is:
+
+HE110 World
+
+57616 in hexadecimal is e110. The integer 0x00646c72 is stored in little-endian byte order as 72 6c 64 00, which corresponds to the string "rld". Therefore the whole output becomes "HE110 World".
+
+6. In the following code, what is going to be printed after 'y='?
+
+printf("x=%d y=%d", 3);
+
+The printed value after y= is unpredictable. printf expects a second integer argument for %d, but only one integer argument is provided. Therefore it will read whatever value happens to be in the next argument register or stack location.
