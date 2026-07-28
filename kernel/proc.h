@@ -99,6 +99,12 @@ struct proc {
   uint64 sz;                   // Size of process memory (bytes)
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe; // data page for trampoline.S
+
+  int alarm_interval;          // alarm interval in ticks
+  int alarm_ticks;             // ticks since last alarm
+  uint64 alarm_handler;        // user handler address
+  int alarm_goingoff;          // whether alarm handler is running
+  struct trapframe alarm_trapframe; // saved trapframe before handler
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
