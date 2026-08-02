@@ -1,0 +1,7 @@
+1. The thread_switch function only needs to save and restore the callee-saved registers because the caller-saved registers are the responsibility of the calling function according to the RISC-V calling convention. In this lab, thread_switch is called from thread_schedule, so the compiler-generated code around that call is responsible for preserving any caller-saved registers it still needs.
+
+2. Each user-level thread needs its own saved context, including at least ra, sp, and the callee-saved registers s0 through s11. The stack pointer sp lets each thread resume with its own stack. The return address ra lets a newly created thread begin executing at its thread function and lets an existing thread resume after thread_switch returns.
+
+3. The race in ph occurs because multiple pthreads may update the same hash bucket at the same time. Without a lock, two insertions can both read the same old bucket head and then overwrite each other, causing inserted keys to disappear. Adding one mutex per bucket protects each linked list while still allowing operations on different buckets to run in parallel.
+
+4. The barrier uses a mutex, a condition variable, a count of arrived threads, and a round number. Each thread records the current round, increments the arrival count, and waits while the round has not changed. The last arriving thread advances the round, resets the count, and wakes all waiting threads.
