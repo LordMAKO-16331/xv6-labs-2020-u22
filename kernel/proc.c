@@ -114,6 +114,8 @@ allocproc(void)
 found:
   p->pid = allocpid();
 
+  vmainit(p);
+
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     release(&p->lock);
@@ -296,6 +298,8 @@ fork(void)
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
+  vmacopy(np, p);
+
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
@@ -343,6 +347,8 @@ exit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+  vmaunmapall(p);
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){

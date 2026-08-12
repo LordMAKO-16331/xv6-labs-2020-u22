@@ -22,6 +22,8 @@ int dup(int);
 int getpid(void);
 char* sbrk(int);
 int sleep(int);
+void* mmap(void*, int, int, int, int, int);
+int munmap(void*, int);
 int uptime(void);
 
 // ulib.c

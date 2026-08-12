@@ -154,6 +154,13 @@ void            uartputc(int);
 void            uartputc_sync(int);
 int             uartgetc(void);
 
+// mmap
+void            vmainit(struct proc*);
+int             vmacopy(struct proc*, struct proc*);
+void            vmaunmapall(struct proc*);
+int             mmapfault(uint64);
+pte_t*          walk(pagetable_t, uint64, int);
+
 // vm.c
 void            kvminit(void);
 void            kvminithart(void);

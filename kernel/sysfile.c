@@ -484,3 +484,255 @@ sys_pipe(void)
   }
   return 0;
 }
+
+
+// 找到包含虚拟地址 va 的 VMA
+static struct vma*
+findvma(struct proc *p, uint64 va)
+{
+  for(int i = 0; i < NVMA; i++){
+    struct vma *v = &p->vmas[i];
+    if(v->used && va >= v->addr && va < v->addr + v->length)
+      return v;
+  }
+  return 0;
+}
+
+// 初始化进程的 VMA 表
+void
+vmainit(struct proc *p)
+{
+  for(int i = 0; i < NVMA; i++){
+    p->vmas[i].used = 0;
+    p->vmas[i].addr = 0;
+    p->vmas[i].length = 0;
+    p->vmas[i].prot = 0;
+    p->vmas[i].flags = 0;
+    p->vmas[i].offset = 0;
+    p->vmas[i].file = 0;
+  }
+}
+
+// fork 时复制 VMA 表；实际物理页仍然按 lazy fault 重新加载
+int
+vmacopy(struct proc *dst, struct proc *src)
+{
+  for(int i = 0; i < NVMA; i++){
+    dst->vmas[i] = src->vmas[i];
+    if(dst->vmas[i].used && dst->vmas[i].file)
+      filedup(dst->vmas[i].file);
+  }
+  return 0;
+}
+
+// 对 MAP_SHARED 的映射页写回文件
+static int
+vmawriteback(struct proc *p, struct vma *v, uint64 addr, uint64 length)
+{
+  if((v->flags & MAP_SHARED) == 0 || (v->prot & PROT_WRITE) == 0)
+    return 0;
+
+  for(uint64 a = addr; a < addr + length; a += PGSIZE){
+    pte_t *pte = walk(p->pagetable, a, 0);
+    if(pte == 0 || (*pte & PTE_V) == 0)
+      continue;
+
+    uint64 pa = PTE2PA(*pte);
+    uint64 n = PGSIZE;
+    if(a + n > addr + length)
+      n = addr + length - a;
+
+    begin_op();
+    ilock(v->file->ip);
+    int r = writei(v->file->ip, 0, pa, v->offset + (a - v->addr), n);
+    iunlock(v->file->ip);
+    end_op();
+
+    if(r < 0)
+      return -1;
+  }
+
+  return 0;
+}
+
+// 内部 munmap：支持从 VMA 头部、尾部或整体解除映射
+static int
+domunmap(struct proc *p, uint64 addr, uint64 length)
+{
+  if(length <= 0)
+    return -1;
+
+  uint64 len = PGROUNDUP(length);
+  struct vma *v = 0;
+
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].used &&
+       addr >= p->vmas[i].addr &&
+       addr + len <= p->vmas[i].addr + p->vmas[i].length){
+      v = &p->vmas[i];
+      break;
+    }
+  }
+
+  if(v == 0)
+    return -1;
+
+  // xv6 mmap lab 只要求支持从开头、结尾或整个区域 munmap
+  if(addr != v->addr && addr + len != v->addr + v->length)
+    return -1;
+
+  if(vmawriteback(p, v, addr, len) < 0)
+    return -1;
+
+  uvmunmap(p->pagetable, addr, len / PGSIZE, 1);
+
+  if(addr == v->addr && len == v->length){
+    fileclose(v->file);
+    v->used = 0;
+    v->addr = 0;
+    v->length = 0;
+    v->prot = 0;
+    v->flags = 0;
+    v->offset = 0;
+    v->file = 0;
+  } else if(addr == v->addr){
+    v->addr += len;
+    v->offset += len;
+    v->length -= len;
+  } else {
+    v->length -= len;
+  }
+
+  return 0;
+}
+
+// 进程退出时解除全部 mmap 映射
+void
+vmaunmapall(struct proc *p)
+{
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].used)
+      domunmap(p, p->vmas[i].addr, p->vmas[i].length);
+  }
+}
+
+// mmap 系统调用
+uint64
+sys_mmap(void)
+{
+  uint64 addr;
+  int length, prot, flags, fd, offset;
+  struct file *f;
+  struct proc *p = myproc();
+
+  if(argaddr(0, &addr) < 0)
+    return -1;
+  if(argint(1, &length) < 0)
+    return -1;
+  if(argint(2, &prot) < 0)
+    return -1;
+  if(argint(3, &flags) < 0)
+    return -1;
+  if(argfd(4, &fd, &f) < 0)
+    return -1;
+  if(argint(5, &offset) < 0)
+    return -1;
+
+  if(length <= 0)
+    return -1;
+  if(offset % PGSIZE != 0)
+    return -1;
+  if(flags != MAP_SHARED && flags != MAP_PRIVATE)
+    return -1;
+  if((prot & PROT_READ) && !f->readable)
+    return -1;
+  if((flags & MAP_SHARED) && (prot & PROT_WRITE) && !f->writable)
+    return -1;
+
+  struct vma *v = 0;
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].used == 0){
+      v = &p->vmas[i];
+      break;
+    }
+  }
+  if(v == 0)
+    return -1;
+
+  uint64 len = PGROUNDUP(length);
+
+  // 从 TRAPFRAME 下方开始向低地址分配 mmap 区域，避免与普通 heap 冲突
+  uint64 base = MAXVA - 2 * PGSIZE;
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].used && p->vmas[i].addr < base)
+      base = p->vmas[i].addr;
+  }
+  if(base < len + PGSIZE)
+    return -1;
+  base -= len;
+
+  v->used = 1;
+  v->addr = base;
+  v->length = len;
+  v->prot = prot;
+  v->flags = flags;
+  v->offset = offset;
+  v->file = f;
+  filedup(f);
+
+  return v->addr;
+}
+
+// munmap 系统调用
+uint64
+sys_munmap(void)
+{
+  uint64 addr;
+  int length;
+
+  if(argaddr(0, &addr) < 0)
+    return -1;
+  if(argint(1, &length) < 0)
+    return -1;
+
+  return domunmap(myproc(), addr, length);
+}
+
+// mmap lazy page fault：第一次访问 mmap 区域时才分配物理页并从文件读入
+int
+mmapfault(uint64 va)
+{
+  struct proc *p = myproc();
+  uint64 pageva = PGROUNDDOWN(va);
+  struct vma *v = findvma(p, pageva);
+
+  if(v == 0)
+    return -1;
+
+  char *mem = kalloc();
+  if(mem == 0)
+    return -1;
+  memset(mem, 0, PGSIZE);
+
+  ilock(v->file->ip);
+  int r = readi(v->file->ip, 0, (uint64)mem, v->offset + (pageva - v->addr), PGSIZE);
+  iunlock(v->file->ip);
+
+  if(r < 0){
+    kfree(mem);
+    return -1;
+  }
+
+  int perm = PTE_U;
+  if(v->prot & PROT_READ)
+    perm |= PTE_R;
+  if(v->prot & PROT_WRITE)
+    perm |= PTE_W;
+
+  if(mappages(p->pagetable, pageva, PGSIZE, (uint64)mem, perm) < 0){
+    kfree(mem);
+    return -1;
+  }
+
+  return 0;
+}

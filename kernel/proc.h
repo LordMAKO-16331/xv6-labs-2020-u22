@@ -80,6 +80,19 @@ struct trapframe {
   /* 280 */ uint64 t6;
 };
 
+#define NVMA 16
+
+// Virtual Memory Area，用于记录 mmap 建立的文件映射区间
+struct vma {
+  int used;              // 这个 VMA 是否正在使用
+  uint64 addr;           // 映射起始虚拟地址
+  uint64 length;         // 映射长度，按页向上取整
+  int prot;              // PROT_READ / PROT_WRITE
+  int flags;             // MAP_SHARED / MAP_PRIVATE
+  uint64 offset;         // 文件偏移
+  struct file *file;     // 被映射的文件
+};
+
 enum procstate { UNUSED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
 // Per-process state
@@ -103,4 +116,5 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  struct vma vmas[NVMA];       // mmap 映射区域
 };
