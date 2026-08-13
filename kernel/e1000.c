@@ -96,13 +96,40 @@ int
 e1000_transmit(struct mbuf *m)
 {
   //
-  // Your code here.
+  // 将一个 mbuf 中的以太网帧交给 E1000 网卡发送。
+  // TX ring 是一个循环队列，E1000_TDT 指向驱动下一次应该填写的描述符。
   //
-  // the mbuf contains an ethernet frame; program it into
-  // the TX descriptor ring so that the e1000 sends it. Stash
-  // a pointer so that it can be freed after sending.
-  //
-  
+
+  acquire(&e1000_lock);
+
+  // 读取当前发送队列尾指针。
+  uint32 idx = regs[E1000_TDT];
+
+  // 如果 DD 位没有置位，说明这个描述符还没有被网卡发送完成，队列满。
+  if((tx_ring[idx].status & E1000_TXD_STAT_DD) == 0){
+    release(&e1000_lock);
+    return -1;
+  }
+
+  // 如果这个描述符上一次保存过 mbuf，说明网卡已经发送完，可以释放旧 mbuf。
+  if(tx_mbufs[idx]){
+    mbuffree(tx_mbufs[idx]);
+    tx_mbufs[idx] = 0;
+  }
+
+  // 填写发送描述符。
+  tx_ring[idx].addr = (uint64)m->head;
+  tx_ring[idx].length = m->len;
+  tx_ring[idx].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+  tx_ring[idx].status = 0;
+
+  // 保存 mbuf 指针，等网卡发送完成后再释放。
+  tx_mbufs[idx] = m;
+
+  // 更新 TX tail，通知网卡有新的包可以发送。
+  regs[E1000_TDT] = (idx + 1) % TX_RING_SIZE;
+
+  release(&e1000_lock);
   return 0;
 }
 
@@ -110,11 +137,36 @@ static void
 e1000_recv(void)
 {
   //
-  // Your code here.
+  // 从 E1000 RX ring 中取出已经接收完成的数据包，并交给 net_rx()。
+  // E1000_RDT 指向驱动最后处理过的位置，下一个要检查的是 RDT + 1。
   //
-  // Check for packets that have arrived from the e1000
-  // Create and deliver an mbuf for each packet (using net_rx()).
-  //
+
+  while(1){
+    uint32 idx = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
+
+    // DD 位没有置位，说明没有新的包。
+    if((rx_ring[idx].status & E1000_RXD_STAT_DD) == 0)
+      break;
+
+    // 取出收到数据的 mbuf。
+    struct mbuf *m = rx_mbufs[idx];
+    m->len = rx_ring[idx].length;
+
+    // 给这个 RX 描述符补一个新的 mbuf，供网卡继续接收后续数据。
+    struct mbuf *newm = mbufalloc(0);
+    if(newm == 0)
+      panic("e1000_recv");
+
+    rx_mbufs[idx] = newm;
+    rx_ring[idx].addr = (uint64)newm->head;
+    rx_ring[idx].status = 0;
+
+    // 更新 RDT，告诉网卡这个描述符已经重新可用了。
+    regs[E1000_RDT] = idx;
+
+    // 把收到的包交给网络协议栈。
+    net_rx(m);
+  }
 }
 
 void
